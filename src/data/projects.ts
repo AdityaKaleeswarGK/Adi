@@ -6,7 +6,7 @@ export const domains: Domain[] = ["robotics", "language models", "ML", "computer
 export type Project = { title: string; repo: string; link: string; working: boolean; featured: boolean; tags: Domain[]; description: string };
 
 export const projects: Project[] = [
-  { title: "Stress_stack", repo: "AdityaKaleeswarGK/Stress_stack", link: "https://github.com/AdityaKaleeswarGK/Stress_stack", working: true, featured: true, tags: ["language models"], description: "Mines a repository’s real bug fixes into verifiers-compatible environments for training and evaluating coding agents; only tasks that fail before the fix and pass after it ship." },
+  { title: "Stress_stack", repo: "AdityaKaleeswarGK/Stress_stack", link: "https://github.com/AdityaKaleeswarGK/Stress_stack", working: true, featured: true, tags: ["language models"], description: "Mines real bug fixes into sandboxed tasks for training and evaluating coding agents; a model may describe a task, but only measured container runs decide if it ships." },
   { title: "alpha-stack", repo: "HyperKuvid-Labs/alpha-stack", link: "https://github.com/HyperKuvid-Labs/alpha-stack", working: true, featured: true, tags: ["language models"], description: "An agent that turns natural-language prompts into production-ready multi-file codebases, with dependency resolution, Docker validation and iterative error correction." },
   { title: "PiNNBased_SHM", repo: "AdityaKaleeswarGK/PiNNBased_SHM", link: "https://github.com/AdityaKaleeswarGK/PiNNBased_SHM", working: false, featured: true, tags: ["ML", "computer vision"], description: "Visual crack inspection combining computer vision and physics-informed neural networks: camera images in, crack geometry and structural severity out." },
   { title: "DGAT", repo: "HyperKuvid-Labs/DGAT", link: "https://github.com/HyperKuvid-Labs/DGAT", working: false, featured: true, tags: ["language models"], description: "Dependency Graph as a Tool: scans a codebase, has a locally hosted LLM describe every file and import, and serves the graph in an interactive three-panel UI." },
@@ -30,7 +30,7 @@ export const projects: Project[] = [
 // The four cards under the home page introduction.
 export const highlights = [
   { name: "AlphaStack", link: "https://github.com/HyperKuvid-Labs/alpha-stack", working: true, description: "A multi-agent coding harness that takes a spec to a multi-file codebase it has built, run and tested itself." },
-  { name: "Stress Stack", link: "https://github.com/AdityaKaleeswarGK/Stress_stack", working: true, description: "Mines real bug fixes from a repository’s history into verified tasks for training and evaluating coding agents." },
+  { name: "Stress Stack", link: "https://github.com/AdityaKaleeswarGK/Stress_stack", working: true, description: "Mines real bug fixes into sandboxed tasks for training and evaluating coding agents, validated by measured container runs." },
   { name: "ρ* · HazPatrol", link: "https://github.com/AdityaKaleeswarGK/hazpatrol", working: false, description: "Density-adaptive coverage planning: one robot surveys an unknown space with no prior map, densely near clutter." },
   { name: "PINN crack assessment", link: "https://github.com/AdityaKaleeswarGK/PiNNBased_SHM", working: false, description: "From a camera image of a concrete crack to its Mode I stress intensity factor, within 0.68% of finite-element references." },
 ];

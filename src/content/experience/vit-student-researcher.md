@@ -3,8 +3,8 @@ role: "Undergraduate Student Researcher"
 org: "Vellore Institute of Technology · PIs Prof. Yuvaraj Natarajan, Prof. Sree Preethaa"
 location: "Vellore"
 start: "Jun 2025"
-end: "Jan 2026"
-order: 2
+end: "Oct 2026"
+order: 1
 links:
   - { label: "CRAFT preprint", url: "https://drive.google.com/file/d/1Uc-9NHbLMkmE7zuQGEXiru03pHrtng9c/view" }
   - { label: "HazPatrol repo", url: "https://github.com/AdityaKaleeswarGK/hazpatrol" }
