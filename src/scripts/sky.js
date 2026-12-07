@@ -65,6 +65,23 @@ function skyAt(jd) {
   out.Rahu = [rahu, 1]; out.Ketu = [norm(rahu + 180), 1];
   return out;
 }
+// Yuti, the alignment of grahas: 0 to 1 for each one. Two align when they share a rasi within
+// 8 degrees, and fully within 1. Rahu and Ketu always stand opposite each other, so all nine
+// can never meet; when the seven others share one rasi, everything lights.
+function yuti(sky) {
+  const out = {}, rasi = (k) => Math.floor(sky[k][0] / 30);
+  const seven = GRAHAS.filter((g) => g.key !== 'Rahu' && g.key !== 'Ketu');
+  const all = seven.every((g) => rasi(g.key) === rasi('Sun'));
+  GRAHAS.forEach((a) => {
+    out[a.key] = all ? 1 : 0;
+    GRAHAS.forEach((b) => {
+      const gap = Math.abs(sky[a.key][0] - sky[b.key][0]);
+      if (a === b || rasi(a.key) !== rasi(b.key) || gap > 8) return;
+      out[a.key] = Math.max(out[a.key], 0.4 + 0.6 * Math.min(1, (8 - gap) / 7));
+    });
+  });
+  return out;
+}
 function jdNow() { return Date.now() / 86400000 + 2440587.5; }
 function ease(t) { return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; }
 
@@ -85,7 +102,27 @@ function rotZ(a) { var c = Math.cos(a), s = Math.sin(a); return [c, -s, 0, s, c,
 function rotAxis(phi, a) { return mul(rotZ(phi), mul(rotX(a), rotZ(-phi))); }
 
 var TAU = Math.PI * 2;
-const PAGE_TURN_MS = 1360;
+// The sky's base is one ink, a lighter step of the page's own night blue, so it
+// reads as part of the background. Depth comes from opacity alone.
+const INK_RGB = '124,136,184';
+const INK = 'rgb(' + INK_RGB + ')';
+// The leading tint is the chart's lucky colour: lagna and Moon both stand in Vrischika, whose lord
+// is Mars, so the dial glows coral at that sign and cools back to ink around the rim.
+const EMBER_RGB = '234,104,74';
+const VRISCHIKA = -(Math.PI + rad(225 - LAGNA)); // the sign's midpoint as a canvas angle
+function warmth(a) { return Math.pow(0.5 + 0.5 * Math.cos(a - VRISCHIKA), 3); }
+const GOLD_RGB = '214,176,92';
+function mix(a, b, k) {
+  a = a.split(','); b = b.split(',');
+  return a.map((v, i) => Math.round(+v + (b[i] - v) * k)).join();
+}
+// Each graha keeps its own hue, softened toward the ink; Mars keeps the full ember.
+GRAHAS.forEach(function (g) {
+  const own = [1, 3, 5].map((i) => parseInt(g.color.slice(i, i + 2), 16)).join();
+  g.soft = g.key === 'Mars' ? EMBER_RGB : mix(INK_RGB, own, 0.62);
+});
+const inkOf = (g) => 'rgb(' + g.soft + ')';
+const PAGE_TURN_MS = 480;
 
 class Sky {
   constructor(canvas) {
@@ -94,11 +131,11 @@ class Sky {
 
   init() {
     this.page = 'home';
-    this.journeySec = 7;
-    this.settleSec = 1.8;
+    // all motion is over within five seconds of arriving, then the sky holds still
+    this.journeySec = 3.4;
+    this.settleSec = 1.2;
     this.tries = 0;
     this.flashes = [];
-    this.tx = 0; this.ty = 0; this.px = 0; this.py = 0;
     this.setup();
   }
 
@@ -107,7 +144,6 @@ class Sky {
     if (this.retry) clearTimeout(this.retry);
     if (this.ro2) this.ro2.disconnect();
     window.removeEventListener('resize', this.onResize);
-    window.removeEventListener('pointermove', this.onPointer);
   }
 
   setup() {
@@ -119,12 +155,6 @@ class Sky {
     this.reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
     this.onResize = () => this.resize();
     window.addEventListener('resize', this.onResize);
-    // the instrument leans a few degrees toward a mouse pointer
-    this.onPointer = (e) => {
-      if (e.pointerType !== 'mouse' || !this.w) return;
-      this.tx = e.clientX / this.w * 2 - 1; this.ty = e.clientY / this.h * 2 - 1;
-    };
-    if (!this.reduced) window.addEventListener('pointermove', this.onPointer, { passive: true });
     this.time = 0;
     this.resize();
     this.startJourney();
@@ -135,6 +165,11 @@ class Sky {
       // pages that opt out (blog posts) keep the sky paused and hidden
       if (document.documentElement.dataset.sky === 'off') return;
       this.tick(dt);
+      // at rest nothing moves, so only draw when something has changed
+      const look = this.elapsed < this.journeySec + this.settleSec || this.turnStart != null ? null
+        : [this.cur?.x, this.cur?.y, this.cur?.R, this.scroll.toFixed(1), this.quiet.toFixed(3), this.sky?.Moon[0].toFixed(1)].join();
+      if (look !== null && look === this.drawn) return;
+      this.drawn = look;
       this.draw();
     };
     if (this.reduced) { this.elapsed = this.journeySec + this.settleSec; this.tick(0); this.draw(); }
@@ -170,7 +205,7 @@ class Sky {
     var w = window.innerWidth, h = window.innerHeight;
     if (!w || !h) return;
     var dpr = Math.min(1.5, window.devicePixelRatio || 1);
-    this.w = w; this.h = h;
+    this.w = w; this.h = h; this.drawn = null;
     this.c.width = Math.round(w * dpr); this.c.height = Math.round(h * dpr);
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     this.cur = this.layoutFor(this.page);
@@ -215,11 +250,10 @@ class Sky {
     if (toDay <= from) return;
     var tc = this.tctx, half = this.S / 2, self = this, days = [];
     for (var d = from; d <= toDay; d += 1) days.push(skyAt(BIRTH_JD + d));
-    tc.globalCompositeOperation = 'lighter';
     tc.lineWidth = 1.1;
     GRAHAS.forEach(function (g) {
       if (g.key === 'Moon') return;
-      tc.strokeStyle = g.color;
+      tc.strokeStyle = inkOf(g);
       tc.globalAlpha = g.key === 'Sun' || g.key === 'Rahu' || g.key === 'Ketu' ? 0.07 : 0.24;
       tc.beginPath();
       days.forEach(function (sky, i) {
@@ -229,18 +263,19 @@ class Sky {
       tc.stroke();
     });
     tc.globalAlpha = 1;
-    tc.globalCompositeOperation = 'source-over';
     this.trailDay = toDay;
   }
 
   tick(dt) {
     // the page can start with a zero-size viewport (a hidden tab); size the sky once it has one
     if (!this.stars) { this.resize(); if (!this.stars) return; }
-    this.time += dt;
+    // ambient time runs down to a stop as the sky settles
+    this.time += dt * (1 - (this.settle || 0));
     var sy = window.scrollY || window.pageYOffset || 0;
     this.scroll = (this.scroll || 0) + (sy - (this.scroll || 0)) * Math.min(1, dt * 8);
-    this.px += (this.tx - this.px) * Math.min(1, dt * 2.5);
-    this.py += (this.ty - this.py) * Math.min(1, dt * 2.5);
+    // faintest where there is most to read: inner pages, and home once it scrolls
+    const quiet = location.pathname === '/' ? 0.72 - 0.2 * clamp01(sy / 400) : 0.55;
+    this.quiet = this.quiet == null || this.reduced ? quiet : this.quiet + (quiet - this.quiet) * Math.min(1, dt * 5);
     this.elapsed += dt;
     var nowJd = jdNow(), t = Math.min(1, this.elapsed / this.journeySec);
     this.live = t >= 1;
@@ -256,34 +291,28 @@ class Sky {
     this.markerAlpha = natal ? 1 - smooth((t - 0.36) / 0.12) : smooth((t - 0.52) / 0.12);
     this.sky = skyAt(this.jd);
     this.extendTrail(Math.floor(e * (nowJd - BIRTH_JD)));
-    // a page change: the camera lifts toward face-on and drops back while the gimbal rings
-    // each go once round their own axis, coming to rest exactly where they were
+    // a page change: the chart only nods a few degrees and comes back
     const phase = this.turnStart == null ? 1 : clamp01((performance.now() - this.turnStart) / PAGE_TURN_MS);
-    const turn = phase < 1 ? this.turnFrom + (1 - this.turnFrom) * smooth(phase) : 0;
-    this.turnAngle = turn;
-    const pulse = phase < 1 ? 0.5 * Math.sin(Math.PI * phase) ** 2 : 0;
+    const pulse = phase < 1 ? Math.sin(Math.PI * phase) ** 2 : 0;
     if (phase === 1) this.turnStart = null;
     // the visit opens on the chart as the jaathagam draws it: flat, face-on, at the moment of
     // birth. As the grahas travel to today it turns once and leans back into an instrument,
     // and the rings tumble in from wherever they were and lock.
-    // Spread the camera tilt over the page; short pages keep their gentler travel.
-    const scrollRange = document.documentElement.scrollHeight - window.innerHeight;
-    const scrollTilt = 14 * clamp01(this.scroll / Math.max(700, scrollRange));
-    var tilt = rad((this.pose() + scrollTilt) * e - 6 * this.py - 12 * pulse);
-    var yaw = rad(8 * this.px + 3.5 * Math.sin(this.time * 0.13) * e);
+    var tilt = rad(this.pose() * e - 3 * pulse);
+    var yaw = rad(3.5 * Math.sin(this.time * 0.13) * e);
     var roll = rad(-11 * e + 1.2 * Math.sin(this.time * 0.09) * e);
     this.M = mul(rotZ(roll), mul(rotY(yaw), mul(rotX(tilt), rotZ(Math.PI * 1.5 * w * w))));
     var wind = Math.pow(w, 1.5), prec = this.time * 0.09;
     // nakshatra ring, rasi ring, and the meridian ring that swings about the lagna axis:
     // at rest each sits a few degrees off the chart, and that lean slowly precesses
-    this.MA = mul(this.M, mul(rotAxis(prec, rad(11) * e), rotAxis(rad(20), TAU * (1.1 * wind + turn))));
-    this.MB = mul(this.M, mul(rotAxis(prec + 2.1, rad(-14) * e), rotAxis(rad(110), -TAU * (0.8 * wind + turn))));
-    this.MC = mul(this.M, rotX(rad(64) + rad(8.5) * Math.sin(prec * 2.1) + TAU * (0.6 * wind + turn)));
-    // after it lands: planets brighten, rings step back
+    this.MA = mul(this.M, mul(rotAxis(prec, rad(11) * e), rotAxis(rad(20), TAU * (1.1 * wind))));
+    this.MB = mul(this.M, mul(rotAxis(prec + 2.1, rad(-14) * e), rotAxis(rad(110), -TAU * (0.8 * wind))));
+    this.MC = mul(this.M, rotX(rad(64) + rad(8.5) * Math.sin(prec * 2.1) + TAU * (0.6 * wind)));
+    // after it lands: rings step back and everything comes to rest
     this.settle = smooth((this.elapsed - this.journeySec) / this.settleSec);
-    this.wheelAlpha = smooth(this.elapsed / 0.9);
+    this.wheelAlpha = smooth(this.elapsed / 0.9) * this.quiet;
     this.grow = 0.84 + 0.16 * (1 - Math.pow(1 - Math.min(1, this.elapsed / 1.8), 3));
-    var speed = 0.02 + 0.16 * pulse;
+    var speed = 0.02 * (1 - this.settle);
     this.stars.forEach(function (s) {
       s.pz = s.z;
       s.z -= speed * dt;
@@ -306,7 +335,7 @@ class Sky {
 
   // one circle of a ring, drawn in short arcs so the near side is bright and heavy and the
   // far side thin and faint; `front` picks which half to draw
-  rim(M, frac, width, color, alpha, front) {
+  rim(M, frac, width, color, alpha, front, heat, gold) {
     var ctx = this.ctx, R = this.R, N = 120, step = 3;
     ctx.strokeStyle = color;
     for (var i = 0; i < N; i += step) {
@@ -314,6 +343,7 @@ class Sky {
       var z = (M[6] * Math.cos(am) + M[7] * Math.sin(am)) * R * frac;
       if ((z >= 0) !== front) continue;
       var nr = this.near(z);
+      if (heat) ctx.strokeStyle = 'rgb(' + mix(mix(INK_RGB, GOLD_RGB, gold || 0), EMBER_RGB, heat * warmth(am)) + ')';
       ctx.globalAlpha = alpha * (0.22 + 0.78 * nr); ctx.lineWidth = width * (0.5 + 0.8 * nr);
       ctx.beginPath();
       for (var j = 0; j <= step; j++) {
@@ -340,13 +370,13 @@ class Sky {
   // the three gimbal rings; called once for their far halves and once for their near halves
   rings(front, ringA) {
     var isNak = function (q) { return q % 4 === 0; };
-    this.rim(this.MC, this.cur.compact ? 1.21 : 1.27, 1.1, 'rgb(160,176,232)', 0.55 * ringA, front);
-    this.rim(this.MA, 1.0, 1.8, 'rgb(255,236,205)', 0.9 * ringA, front);
-    this.rim(this.MA, 1.075, 0.9, 'rgb(255,236,205)', 0.45 * ringA, front);
-    this.ticks(this.MA, 108, 1.0, function (q) { return isNak(q) ? 1.075 : 1.025; }, 'rgb(220,224,236)', function (q) { return (isNak(q) ? 0.7 : 0.32) * ringA; }, front);
-    this.rim(this.MB, 1.105, 1.1, 'rgb(255,236,205)', 0.6 * ringA, front);
-    this.rim(this.MB, 1.175, 2.4, 'rgb(242,193,78)', 0.75 * ringA, front);
-    this.ticks(this.MB, 12, 1.105, function () { return 1.175; }, 'rgb(242,193,78)', function () { return 0.8 * ringA; }, front);
+    this.rim(this.MC, this.cur.compact ? 1.21 : 1.27, 1.1, INK, 0.55 * ringA, front);
+    this.rim(this.MA, 1.0, 1.8, INK, 0.9 * ringA, front, 0.55);
+    this.rim(this.MA, 1.075, 0.9, INK, 0.45 * ringA, front);
+    this.ticks(this.MA, 108, 1.0, function (q) { return isNak(q) ? 1.075 : 1.025; }, INK, function (q) { return (isNak(q) ? 0.7 : 0.32) * ringA; }, front);
+    this.rim(this.MB, 1.105, 1.1, INK, 0.6 * ringA, front, 0.8, 0.35);
+    this.rim(this.MB, 1.175, 2.4, INK, 0.75 * ringA, front, 1, 0.65);
+    this.ticks(this.MB, 12, 1.105, function () { return 1.175; }, INK, function () { return 0.8 * ringA; }, front);
   }
 
   draw() {
@@ -367,11 +397,11 @@ class Sky {
       ctx.globalAlpha = Math.min(1, a);
       if (streak) {
         var px = cx + (s.x / s.pz) * fov, py = cy + (s.y / s.pz) * fov + sd;
-        ctx.strokeStyle = near > 0.7 ? '#FFE2A0' : '#F3EEE2'; ctx.lineWidth = 0.6 + near * 1.6;
+        ctx.strokeStyle = INK; ctx.lineWidth = 0.6 + near * 1.6;
         ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(sx, sy); ctx.stroke();
       } else {
         var size = 0.8 + near * 2.2;
-        ctx.fillStyle = '#F3EEE2'; ctx.fillRect(sx - size / 2, sy - size / 2, size, size);
+        ctx.fillStyle = INK; ctx.fillRect(sx - size / 2, sy - size / 2, size, size);
         if (near > 0.7) { ctx.globalAlpha *= 0.3; ctx.beginPath(); ctx.arc(sx, sy, size * 2.6, 0, 6.2832); ctx.fill(); }
       }
     });
@@ -379,8 +409,13 @@ class Sky {
     // the pool of light the chart floats on, lying in its plane
     this.onPlane(M, function (c) {
       var dome = c.createRadialGradient(-R * 0.3, -R * 0.35, R * 0.05, 0, 0, R * 1.2);
-      dome.addColorStop(0, 'rgba(140,160,255,' + (0.15 * ringA) + ')'); dome.addColorStop(0.6, 'rgba(70,84,170,' + (0.05 * ringA) + ')'); dome.addColorStop(1, 'rgba(0,0,0,0)');
+      dome.addColorStop(0, 'rgba(' + INK_RGB + ',' + (0.10 * ringA) + ')'); dome.addColorStop(0.6, 'rgba(' + INK_RGB + ',' + (0.03 * ringA) + ')'); dome.addColorStop(1, 'rgba(0,0,0,0)');
       c.globalAlpha = 1; c.fillStyle = dome; c.beginPath(); c.arc(0, 0, R * 1.2, 0, 6.2832); c.fill();
+      // an ember pooled on Vrischika's side of the chart
+      const ex = R * Math.cos(VRISCHIKA), ey = R * Math.sin(VRISCHIKA);
+      const ember = c.createRadialGradient(ex, ey, 0, ex, ey, R * 0.9);
+      ember.addColorStop(0, 'rgba(' + EMBER_RGB + ',' + (0.16 * ringA) + ')'); ember.addColorStop(1, 'rgba(' + EMBER_RGB + ',0)');
+      c.fillStyle = ember; c.beginPath(); c.arc(ex, ey, R * 0.9, 0, 6.2832); c.fill();
     });
     // the glassy faces of the two bands, each in its own plane
     var band = function (Mr, r1, r2, rgb, a) {
@@ -409,8 +444,8 @@ class Sky {
         ctx.translate(-ox, -frameBottom);
       }
       if (!front) {
-        band(this.MA, 1.0, 1.075, '255,236,205', 0.06);
-        band(this.MB, 1.105, 1.175, '242,193,78', 0.07);
+        band(this.MA, 1.0, 1.075, INK_RGB, 0.05);
+        band(this.MB, 1.105, 1.175, INK_RGB, 0.05);
       }
       this.rings(front, ringA);
       ctx.restore();
@@ -423,13 +458,13 @@ class Sky {
       c.drawImage(self.trail, -self.S / 2, -self.S / 2, self.S, self.S);
     });
     // Earth at the centre.
-    ctx.globalAlpha = wa; ctx.fillStyle = '#BFD3FF'; ctx.beginPath(); ctx.arc(ox, oy, 2.5, 0, 6.2832); ctx.fill();
+    ctx.globalAlpha = wa; ctx.fillStyle = INK; ctx.beginPath(); ctx.arc(ox, oy, 2.5, 0, 6.2832); ctx.fill();
     // where each graha stood at birth: a small mark lying flat on the chart
     this.onPlane(M, function (c) {
       c.lineWidth = 1;
       GRAHAS.forEach(function (g) {
         var n = self.local(g.natalLon, (g.band[0] + g.band[1]) / 2, R);
-        c.globalAlpha = 0.5 * wa; c.strokeStyle = g.color;
+        c.globalAlpha = 0.5 * wa; c.strokeStyle = inkOf(g);
         c.beginPath(); c.arc(n[0], n[1], 5.5, 0, 6.2832); c.stroke();
       });
     });
@@ -441,18 +476,21 @@ class Sky {
       order.push(at[g.key]);
     });
     // the grahas, far ones first; nearer ones are drawn larger
+    // and grahas in alignment glow a little brighter, all to the same ceiling
+    const lit = yuti(this.sky);
     order.sort(function (a, b) { return a.p[2] - b.p[2]; });
     order.forEach(function (o) {
       var g = o.g, p = o.p, nr = self.near(p[2]);
-      var dim = 0.50 * self.markerAlpha * ((g.key === 'Moon' && !self.live) ? 0.4 : 1);
+      const k = lit[g.key], hue = mix(g.soft, '255,244,228', 0.4 * k), halo = 4 + 2 * k;
+      var dim = (0.80 + 0.45 * k) * self.markerAlpha * ((g.key === 'Moon' && !self.live) ? 0.4 : 1);
       var size = (g.key === 'Sun' ? 5.5 : g.key === 'Jupiter' || g.key === 'Saturn' ? 4 : 3.2) * (1 + 0.45 * st) * (0.8 + 0.3 * o.fr) * (0.72 + 0.56 * nr) * (R > 240 ? 1 : 0.85);
-      var glow = ctx.createRadialGradient(p[0], p[1], 0, p[0], p[1], size * (6 + 4 * st));
-      glow.addColorStop(0, g.color); glow.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.globalAlpha = (0.4 + 0.35 * st) * dim * wa; ctx.fillStyle = glow;
-      ctx.beginPath(); ctx.arc(p[0], p[1], size * (6 + 4 * st), 0, 6.2832); ctx.fill();
+      var glow = ctx.createRadialGradient(p[0], p[1], 0, p[0], p[1], size * halo);
+      glow.addColorStop(0, 'rgb(' + hue + ')'); glow.addColorStop(1, 'rgba(' + g.soft + ',0)');
+      ctx.globalAlpha = Math.min(1, (0.3 + 0.2 * k) * dim * wa); ctx.fillStyle = glow;
+      ctx.beginPath(); ctx.arc(p[0], p[1], size * halo, 0, 6.2832); ctx.fill();
       var ball = ctx.createRadialGradient(p[0] - size * 0.4, p[1] - size * 0.4, size * 0.1, p[0], p[1], size * 1.25);
-      ball.addColorStop(0, '#FFFFFF'); ball.addColorStop(0.35, g.color); ball.addColorStop(1, 'rgba(3,4,9,0.9)');
-      ctx.globalAlpha = dim * wa; ctx.fillStyle = ball;
+      ball.addColorStop(0, 'rgb(' + hue + ')'); ball.addColorStop(0.35 + 0.2 * k, 'rgb(' + hue + ')'); ball.addColorStop(1, 'rgba(3,4,9,0.9)');
+      ctx.globalAlpha = Math.min(1, dim * wa); ctx.fillStyle = ball;
       ctx.beginPath(); ctx.arc(p[0], p[1], size * 1.25, 0, 6.2832); ctx.fill();
     });
     // near halves of the rings pass in front
@@ -467,21 +505,12 @@ export function startSky(canvas) {
   var sky = new Sky(canvas);
   sky.init();
   window.__sky = sky;
-  var place = function () { if (sky.w) sky.cur = sky.layoutFor(sky.page); };
-  document.addEventListener('astro:before-preparation', event => {
-    const load = event.loader;
-    event.loader = async () => {
-      await load();
-      if (event.defaultPrevented || event.signal.aborted || sky.reduced ||
-          window.matchMedia('(prefers-reduced-motion: reduce)').matches ||
-          document.documentElement.dataset.sky !== 'on' ||
-          event.newDocument.documentElement.dataset.sky !== 'on') return;
-      // Both pages are ready. Swap halfway, keeping the same canvas and clock
-      // for the second half. An interrupted turn resumes from its visible angle.
-      sky.turnFrom = sky.turnAngle || 0;
-      sky.turnStart = performance.now();
-      await new Promise(resolve => setTimeout(resolve, PAGE_TURN_MS / 2));
-    };
+  var place = function () {
+    if (sky.w) sky.cur = sky.layoutFor(sky.page);
+    if (sky.reduced) { sky.tick(0); sky.draw(); }
+  };
+  document.addEventListener('astro:after-swap', () => {
+    if (!sky.reduced) sky.turnStart = performance.now();
   });
   document.addEventListener('astro:page-load', place);
   window.addEventListener('load', place);
