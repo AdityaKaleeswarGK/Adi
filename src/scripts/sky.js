@@ -122,7 +122,6 @@ GRAHAS.forEach(function (g) {
   g.soft = g.key === 'Mars' ? EMBER_RGB : mix(INK_RGB, own, 0.62);
 });
 const inkOf = (g) => 'rgb(' + g.soft + ')';
-const PAGE_TURN_MS = 480;
 
 class Sky {
   constructor(canvas) {
@@ -166,7 +165,7 @@ class Sky {
       if (document.documentElement.dataset.sky === 'off') return;
       this.tick(dt);
       // at rest nothing moves, so only draw when something has changed
-      const look = this.elapsed < this.journeySec + this.settleSec || this.turnStart != null ? null
+      const look = this.elapsed < this.journeySec + this.settleSec ? null
         : [this.cur?.x, this.cur?.y, this.cur?.R, this.scroll.toFixed(1), this.quiet.toFixed(3), this.sky?.Moon[0].toFixed(1)].join();
       if (look !== null && look === this.drawn) return;
       this.drawn = look;
@@ -272,10 +271,13 @@ class Sky {
     // ambient time runs down to a stop as the sky settles
     this.time += dt * (1 - (this.settle || 0));
     var sy = window.scrollY || window.pageYOffset || 0;
-    this.scroll = (this.scroll || 0) + (sy - (this.scroll || 0)) * Math.min(1, dt * 8);
+    // a page change starts at rest: take the new page's scroll as is, with no glide
+    const snap = this.arrived;
+    this.arrived = false;
+    this.scroll = snap ? sy : (this.scroll || 0) + (sy - (this.scroll || 0)) * Math.min(1, dt * 8);
     // faintest where there is most to read: inner pages, and home once it scrolls
     const quiet = location.pathname === '/' ? 0.72 - 0.2 * clamp01(sy / 400) : 0.55;
-    this.quiet = this.quiet == null || this.reduced ? quiet : this.quiet + (quiet - this.quiet) * Math.min(1, dt * 5);
+    this.quiet = this.quiet == null || this.reduced || snap ? quiet : this.quiet + (quiet - this.quiet) * Math.min(1, dt * 5);
     this.elapsed += dt;
     var nowJd = jdNow(), t = Math.min(1, this.elapsed / this.journeySec);
     this.live = t >= 1;
@@ -291,23 +293,23 @@ class Sky {
     this.markerAlpha = natal ? 1 - smooth((t - 0.36) / 0.12) : smooth((t - 0.52) / 0.12);
     this.sky = skyAt(this.jd);
     this.extendTrail(Math.floor(e * (nowJd - BIRTH_JD)));
-    // a page change: the chart only nods a few degrees and comes back
-    const phase = this.turnStart == null ? 1 : clamp01((performance.now() - this.turnStart) / PAGE_TURN_MS);
-    const pulse = phase < 1 ? Math.sin(Math.PI * phase) ** 2 : 0;
-    if (phase === 1) this.turnStart = null;
     // the visit opens on the chart as the jaathagam draws it: flat, face-on, at the moment of
     // birth. As the grahas travel to today it turns once and leans back into an instrument,
     // and the rings tumble in from wherever they were and lock.
-    var tilt = rad(this.pose() * e - 3 * pulse);
+    // Scrolling tips the chart back and swings the rings through it, spread over the page's length;
+    // short pages get gentler travel. Scrolling back up returns it exactly.
+    const range = document.documentElement.scrollHeight - window.innerHeight;
+    const roam = this.reduced ? 0 : e * clamp01(this.scroll / Math.max(700, range));
+    var tilt = rad(this.pose() * e + 8 * roam);
     var yaw = rad(3.5 * Math.sin(this.time * 0.13) * e);
     var roll = rad(-11 * e + 1.2 * Math.sin(this.time * 0.09) * e);
     this.M = mul(rotZ(roll), mul(rotY(yaw), mul(rotX(tilt), rotZ(Math.PI * 1.5 * w * w))));
     var wind = Math.pow(w, 1.5), prec = this.time * 0.09;
     // nakshatra ring, rasi ring, and the meridian ring that swings about the lagna axis:
     // at rest each sits a few degrees off the chart, and that lean slowly precesses
-    this.MA = mul(this.M, mul(rotAxis(prec, rad(11) * e), rotAxis(rad(20), TAU * (1.1 * wind))));
-    this.MB = mul(this.M, mul(rotAxis(prec + 2.1, rad(-14) * e), rotAxis(rad(110), -TAU * (0.8 * wind))));
-    this.MC = mul(this.M, rotX(rad(64) + rad(8.5) * Math.sin(prec * 2.1) + TAU * (0.6 * wind)));
+    this.MA = mul(this.M, mul(rotAxis(prec, rad(11 * e - 17 * roam)), rotAxis(rad(20), TAU * (1.1 * wind))));
+    this.MB = mul(this.M, mul(rotAxis(prec + 2.1, rad(-14 * e + 24 * roam)), rotAxis(rad(110), -TAU * (0.8 * wind))));
+    this.MC = mul(this.M, rotX(rad(64 + 40 * roam) + rad(8.5) * Math.sin(prec * 2.1) + TAU * (0.6 * wind)));
     // after it lands: rings step back and everything comes to rest
     this.settle = smooth((this.elapsed - this.journeySec) / this.settleSec);
     this.wheelAlpha = smooth(this.elapsed / 0.9) * this.quiet;
@@ -506,12 +508,11 @@ export function startSky(canvas) {
   sky.init();
   window.__sky = sky;
   var place = function () {
+    sky.arrived = true;
     if (sky.w) sky.cur = sky.layoutFor(sky.page);
     if (sky.reduced) { sky.tick(0); sky.draw(); }
   };
-  document.addEventListener('astro:after-swap', () => {
-    if (!sky.reduced) sky.turnStart = performance.now();
-  });
+  document.addEventListener('astro:after-swap', () => { sky.arrived = true; });
   document.addEventListener('astro:page-load', place);
   window.addEventListener('load', place);
   return sky;
