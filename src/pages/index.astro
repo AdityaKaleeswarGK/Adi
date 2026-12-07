@@ -105,6 +105,7 @@ const roles = (await getCollection("experience")).sort((a,b) => a.data.order - b
               <p class="r-meta">
                 {p.authors.map((a, j) => <>{j > 0 && ", "}{a === "A. Kaleeswar" ? <b>{a}</b> : a}</>)}
                 {" · "}<span class="r-status">{p.status}</span>
+                {" · "}<a class="r-draft" href={p.draft} target="_blank" rel="noopener noreferrer" aria-label={`Draft of ${p.title}`}>Draft ↗</a>
               </p>
             </div>
           </div>
@@ -115,7 +116,10 @@ const roles = (await getCollection("experience")).sort((a,b) => a.data.order - b
         {patents.map((p) => (
           <div class="r-row">
             <span class="r-app">{p.number}</span>
-            <p class="r-body r-title" style="font-size:17px;">{p.title}</p>
+            <div class="r-body">
+              <p class="r-title" style="font-size:17px;">{p.title}</p>
+              <p class="r-meta"><span class="r-status">published</span></p>
+            </div>
           </div>
         ))}
       </div>
